@@ -154,6 +154,7 @@ fun HomeScreen(
     var activeStreamingMenuPlatformId by remember { mutableStateOf<String?>(null) }
     var showFavoritePickerDialog by remember { mutableStateOf(false) }
     var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var homeLanguage by remember(activeProfile?.id) { mutableStateOf(activeProfile?.defaultLanguage ?: "Alle") }
 
     LaunchedEffect(firstStreamingPlatformId) {
         homeListState.scrollToItem(0)
@@ -172,6 +173,26 @@ fun HomeScreen(
 
     val favoriteLiveChannels = remember(favorites) {
         favorites.filter { it.contentType == ContentType.LIVE }
+    }
+
+    val homeMovies = remember(newestMovies, homeLanguage) {
+        newestMovies.filter { item ->
+            when (homeLanguage) {
+                "Deutsch" -> StreamingWorlds.detectLanguage(item) == ChannelLanguage.GERMAN
+                "Polnisch" -> StreamingWorlds.detectLanguage(item) == ChannelLanguage.POLISH
+                else -> true
+            }
+        }
+    }
+
+    val homeSeries = remember(newestSeries, homeLanguage) {
+        newestSeries.filter { item ->
+            when (homeLanguage) {
+                "Deutsch" -> StreamingWorlds.detectLanguage(item) == ChannelLanguage.GERMAN
+                "Polnisch" -> StreamingWorlds.detectLanguage(item) == ChannelLanguage.POLISH
+                else -> true
+            }
+        }
     }
 
     val selectedPlatform = remember(linkedStreamingPlatforms, activeStreamingMenuPlatformId) {
@@ -427,6 +448,43 @@ fun HomeScreen(
             }
         }
 
+        // Weil du sahst: mehr aus deinen zuletzt gesehenen Kategorien
+        item {
+            val seenGroups = remember(recentlyWatchedMedia) {
+                recentlyWatchedMedia
+                    .map { StreamingWorlds.normalizeCategory(it.groupTitle) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .take(2)
+                    .map { it.key }
+            }
+            val recommendations = remember(newestMovies, newestSeries, seenGroups, recentlyWatchedMedia) {
+                val seenIds = recentlyWatchedMedia.mapTo(mutableSetOf()) { it.id }
+                (newestMovies + newestSeries).filter {
+                    StreamingWorlds.normalizeCategory(it.groupTitle) in seenGroups && it.id !in seenIds
+                }
+            }
+            if (recommendations.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitleRow(
+                        title = "Weil du sahst",
+                        subtitle = "Mehr aus deinen zuletzt gesehenen Kategorien"
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(recommendations, key = { "because_${it.id}" }) { item ->
+                            RichMediaCard(
+                                item = item,
+                                showProgress = item.resumePositionMs > 0L,
+                                onClick = { onPlayChannel(item) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. LIVE IM TV: NUR FAVORITEN + Möglichkeit direkt Favoriten hinzuzufügen
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -665,6 +723,16 @@ fun HomeScreen(
         }
         }
 
+        // Sprachfilter für die folgenden Neuerscheinungen-Sections
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Sprache:", style = MaterialTheme.typography.titleMedium, color = HerthaWhite)
+                TvFilterChip(label = "🌍 Alle", selected = homeLanguage == "Alle", onClick = { homeLanguage = "Alle" })
+                TvFilterChip(label = "🇩🇪 Deutsch", selected = homeLanguage == "Deutsch", onClick = { homeLanguage = "Deutsch" })
+                TvFilterChip(label = "🇵🇱 Polnisch", selected = homeLanguage == "Polnisch", onClick = { homeLanguage = "Polnisch" })
+            }
+        }
+
         // 5. NEUESTE FILME (getrennt von Serien)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -674,7 +742,7 @@ fun HomeScreen(
                     actionLabel = "Alle Filme",
                     onActionClick = onOpenMovies
                 )
-                if (newestMovies.isEmpty()) {
+                if (homeMovies.isEmpty()) {
                     TvFocusCard(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text("Noch keine Filme geladen", style = MaterialTheme.typography.titleMedium, color = HerthaWhite)
@@ -683,7 +751,7 @@ fun HomeScreen(
                     }
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(newestMovies, key = { "new_movie_${it.id}" }) { movie ->
+                        items(homeMovies, key = { "new_movie_${it.id}" }) { movie ->
                             RichMediaCard(
                                 item = movie,
                                 showProgress = movie.resumePositionMs > 0L,
@@ -704,7 +772,7 @@ fun HomeScreen(
                     actionLabel = "Alle Serien",
                     onActionClick = onOpenSeries
                 )
-                if (newestSeries.isEmpty()) {
+                if (homeSeries.isEmpty()) {
                     TvFocusCard(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text("Noch keine Serien geladen", style = MaterialTheme.typography.titleMedium, color = HerthaWhite)
@@ -713,7 +781,7 @@ fun HomeScreen(
                     }
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(newestSeries, key = { "new_series_${it.id}" }) { ep ->
+                        items(homeSeries, key = { "new_series_${it.id}" }) { ep ->
                             RichMediaCard(
                                 item = ep,
                                 showProgress = ep.resumePositionMs > 0L,

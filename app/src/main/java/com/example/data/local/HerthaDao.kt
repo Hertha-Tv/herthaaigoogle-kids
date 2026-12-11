@@ -140,6 +140,46 @@ interface HerthaDao {
     @Query("DELETE FROM epg_programs WHERE endTimeMillis < :cutoffMillis")
     suspend fun deleteOldEpg(cutoffMillis: Long)
 
+    @Query("DELETE FROM epg_programs WHERE startTimeMillis > :afterMillis")
+    suspend fun deleteFutureEpg(afterMillis: Long)
+
+    // Per-profile favorites & watch progress
+    @Query("SELECT c.* FROM channels c JOIN profile_favorites f ON f.channelId = c.id WHERE f.profileId = :profileId ORDER BY c.name ASC")
+    fun observeFavoriteChannels(profileId: Long): Flow<List<ChannelEntity>>
+
+    @Query("SELECT channelId FROM profile_favorites WHERE profileId = :profileId")
+    fun observeFavoriteChannelIds(profileId: Long): Flow<List<Long>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProfileFavorite(favorite: ProfileFavoriteEntity)
+
+    @Query("DELETE FROM profile_favorites WHERE profileId = :profileId AND channelId = :channelId")
+    suspend fun deleteProfileFavorite(profileId: Long, channelId: Long)
+
+    @Query("SELECT * FROM profile_watch_progress WHERE profileId = :profileId AND channelId = :channelId LIMIT 1")
+    suspend fun getProfileProgress(profileId: Long, channelId: Long): ProfileWatchProgressEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfileProgress(progress: ProfileWatchProgressEntity)
+
+    @Query("SELECT c.* FROM channels c JOIN profile_watch_progress p ON p.channelId = c.id WHERE p.profileId = :profileId AND p.lastWatchedMillis > 0 AND p.resumePositionMs > 0 AND c.contentType IN ('MOVIE', 'SERIES') AND (p.durationMs <= 0 OR (p.durationMs <= 60000 AND p.resumePositionMs < p.durationMs * 0.95) OR (p.durationMs > 60000 AND p.resumePositionMs < p.durationMs - 60000)) ORDER BY p.lastWatchedMillis DESC LIMIT 20")
+    fun observeRecentlyWatchedMediaForProfile(profileId: Long): Flow<List<ChannelEntity>>
+
+    @Query("SELECT c.* FROM channels c JOIN profile_watch_progress p ON p.channelId = c.id WHERE p.profileId = :profileId AND p.lastWatchedMillis > 0 ORDER BY p.lastWatchedMillis DESC LIMIT 20")
+    fun observeRecentlyWatchedForProfile(profileId: Long): Flow<List<ChannelEntity>>
+
+    @Query("DELETE FROM profile_favorites WHERE profileId = :profileId")
+    suspend fun deleteProfileFavorites(profileId: Long)
+
+    @Query("DELETE FROM profile_watch_progress WHERE profileId = :profileId")
+    suspend fun deleteProfileProgress(profileId: Long)
+
+    @Query("DELETE FROM profile_favorites WHERE channelId NOT IN (SELECT id FROM channels)")
+    suspend fun deleteOrphanProfileFavorites()
+
+    @Query("DELETE FROM profile_watch_progress WHERE channelId NOT IN (SELECT id FROM channels)")
+    suspend fun deleteOrphanProfileProgress()
+
     @Query("DELETE FROM epg_programs")
     suspend fun clearAllEpg()
 
@@ -158,4 +198,19 @@ interface HerthaDao {
 
     @Query("DELETE FROM recordings WHERE id = :id")
     suspend fun deleteRecording(id: Long)
+
+    @Query("SELECT * FROM recordings WHERE status = 'SCHEDULED' AND programTitle = :title AND startTimeMillis = :startMillis LIMIT 1")
+    suspend fun findScheduledRecording(title: String, startMillis: Long): RecordingEntity?
+
+    @Query("SELECT * FROM profile_favorites")
+    suspend fun getAllProfileFavorites(): List<ProfileFavoriteEntity>
+
+    @Query("SELECT * FROM profile_watch_progress")
+    suspend fun getAllProfileProgress(): List<ProfileWatchProgressEntity>
+
+    @Query("SELECT * FROM channels WHERE id IN (SELECT channelId FROM profile_favorites UNION SELECT channelId FROM profile_watch_progress)")
+    suspend fun getBackupChannels(): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels")
+    suspend fun getAllChannelsOnce(): List<ChannelEntity>
 }

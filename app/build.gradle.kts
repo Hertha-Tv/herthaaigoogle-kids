@@ -17,8 +17,8 @@ android {
     applicationId = "com.example.kids"
     minSdk = 24
     targetSdk = 36
-    versionCode = 100007
-    versionName = "1.7"
+    versionCode = 100008
+    versionName = "1.7.1"
     buildConfigField("Boolean", "IS_KIDS", "true")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -122,6 +122,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.zxing.core)
   implementation(libs.androidx.media3.exoplayer.hls)
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.rtsp)

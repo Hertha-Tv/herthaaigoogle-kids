@@ -109,14 +109,15 @@ object IptvParser {
             providerId = providerId,
             streamId = tvgId.ifBlank { finalName.hashCode().toString() },
             name = finalName,
-            groupTitle = groupTitle,
+            groupTitle = StreamingWorlds.normalizeCategory(groupTitle),
             logoUrl = tvgLogo,
             streamUrl = streamUrl,
             epgChannelId = tvgId,
             contentType = contentType,
             seriesName = seriesName,
             seasonNumber = seasonNum,
-            episodeNumber = episodeNum
+            episodeNumber = episodeNum,
+            isAdultLocked = StreamingWorlds.isAdultContent(groupTitle, finalName)
         )
     }
 

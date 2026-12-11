@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import com.example.data.network.OfflineDownload
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +89,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -122,11 +125,14 @@ fun PlayerScreen(
     directTitle: String,
     allLiveChannels: List<ChannelEntity>,
     recordings: List<RecordingEntity>,
+    offlineDownloads: List<OfflineDownload> = emptyList(),
     settings: AppSettings,
     onProgressSaved: (channelId: Long, posMs: Long, durMs: Long) -> Unit,
     onStartRecording: (ChannelEntity) -> Unit,
     onStopRecording: (Long) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onZoomModeChanged: (Int) -> Unit = {},
+    preferredLanguage: String = "Alle"
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -138,7 +144,13 @@ fun PlayerScreen(
         }
     }
 
-    val activeUrl = currentChannel?.streamUrl ?: directUrl
+    val offlinePath = remember(currentChannel?.id, currentChannel?.contentType, offlineDownloads) {
+        val ch = currentChannel
+        if (ch != null && ch.contentType != ContentType.LIVE) {
+            offlineDownloads.firstOrNull { it.channelId == ch.id }?.file?.absolutePath
+        } else null
+    }
+    val activeUrl = offlinePath?.let { "file://$it" } ?: currentChannel?.streamUrl ?: directUrl
     val activeTitle = currentChannel?.name ?: directTitle.ifBlank { "HomeTV Player" }
     val isLiveChannel = currentChannel?.contentType == ContentType.LIVE
 
@@ -154,9 +166,15 @@ fun PlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var videoResolution by remember { mutableStateOf("Warte auf Videobild…") }
-    var resizeModeIndex by remember { mutableIntStateOf(0) }
+    var resizeModeIndex by remember { mutableIntStateOf(settings.playerZoomMode.coerceIn(0, 2)) }
+    var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var subtitleEnabled by remember { mutableStateOf(false) }
     var liveOffsetSeconds by remember { mutableLongStateOf(0L) }
+    var showSlidesaver by remember { mutableStateOf(false) }
+    var slideshowIndex by remember { mutableIntStateOf(0) }
+    val slideshowItems = remember(allLiveChannels) {
+        allLiveChannels.filter { it.logoUrl.isNotBlank() }.take(24)
+    }
 
     val controlsFocusRequester = remember { FocusRequester() }
     val rootFocusRequester = remember { FocusRequester() }
@@ -168,7 +186,7 @@ fun PlayerScreen(
     )
 
     // Build Media3 ExoPlayer with back-buffer for Live-TV Pause / Timeshift & Fire TV hardware decoder fallback
-    val exoPlayer = remember(settings.enableDecoderFallback, settings.bufferProfile, isLiveChannel) {
+    val exoPlayer = remember(settings.enableDecoderFallback, settings.bufferProfile, isLiveChannel, preferredLanguage) {
         val renderersFactory = DefaultRenderersFactory(context).apply {
             setEnableDecoderFallback(settings.enableDecoderFallback)
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -190,7 +208,18 @@ fun PlayerScreen(
             .setReadTimeoutMs(20_000)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
 
+        val trackSelector = DefaultTrackSelector(context).apply {
+            val lang = when (preferredLanguage) {
+                "Deutsch" -> "de"
+                "Polnisch" -> "pl"
+                else -> null
+            }
+            if (lang != null) {
+                setParameters(buildUponParameters().setPreferredAudioLanguage(lang).setPreferredTextLanguage(lang))
+            }
+        }
         ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
             .build()
@@ -331,6 +360,35 @@ fun PlayerScreen(
         }
     }
 
+    // Bildschirmschoner: nach 25 s Pause laufen Senderlogos als Diashow.
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) showSlidesaver = false
+        if (!isPlaying && slideshowItems.isNotEmpty()) {
+            delay(25_000L)
+            if (!isPlaying) showSlidesaver = true
+        }
+    }
+
+    LaunchedEffect(showSlidesaver, slideshowItems) {
+        if (showSlidesaver) {
+            while (true) {
+                delay(4000L)
+                if (slideshowItems.isNotEmpty()) {
+                    slideshowIndex = (slideshowIndex + 1) % slideshowItems.size
+                }
+            }
+        }
+    }
+
+    // Schlaf-Timer: nach Ablauf pausieren und Steuerung einblenden.
+    LaunchedEffect(sleepTimerMinutes) {
+        if (sleepTimerMinutes > 0) {
+            delay(sleepTimerMinutes * 60_000L)
+            exoPlayer.pause()
+            showControls = true
+        }
+    }
+
     val switchChannelByOffset: (Int) -> Unit = { offset ->
         val cur = currentChannel
         if (cur != null && allLiveChannels.isNotEmpty()) {
@@ -366,7 +424,10 @@ fun PlayerScreen(
                 if (keyEvent.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
                 when (keyEvent.key) {
                     Key.DirectionCenter, Key.Enter -> {
-                        if (!showControls) {
+                        if (showSlidesaver) {
+                            showSlidesaver = false
+                            true
+                        } else if (!showControls) {
                             showControls = true
                             true
                         } else {
@@ -746,7 +807,7 @@ fun PlayerScreen(
                     ) {
                         if (isLiveChannel && (!isPlaying || liveOffsetSeconds > 8L)) {
                             TvActionButton(
-                                label = "Zu Live",
+                                label = if (liveOffsetSeconds > 0) "Zu Live (−${liveOffsetSeconds / 60} Min.)" else "Zu Live",
                                 icon = Icons.Default.LiveTv,
                                 selected = true,
                                 compact = true,
@@ -784,7 +845,11 @@ fun PlayerScreen(
                             label = resizeModes[resizeModeIndex].second,
                             icon = Icons.Default.AspectRatio,
                             compact = true,
-                            onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size },
+                            onClick = {
+                                val next = (resizeModeIndex + 1) % resizeModes.size
+                                resizeModeIndex = next
+                                onZoomModeChanged(next)
+                            },
                             testTag = "player_aspect_ratio_btn"
                         )
 
@@ -804,9 +869,47 @@ fun PlayerScreen(
                             },
                             testTag = "player_subtitles_btn"
                         )
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        TvActionButton(
+                            label = "Schlaf-Timer: ${if (sleepTimerMinutes == 0) "Aus" else "${sleepTimerMinutes} Min."}",
+                            compact = true,
+                            selected = sleepTimerMinutes > 0,
+                            onClick = {
+                                val opts = listOf(0, 15, 30, 60)
+                                sleepTimerMinutes = opts[(opts.indexOf(sleepTimerMinutes) + 1) % opts.size]
+                            },
+                            testTag = "player_sleep_timer_btn"
+                        )
                     }
                 }
             }
         }
     }
+        if (showSlidesaver && slideshowItems.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .clickable { showSlidesaver = false },
+                contentAlignment = Alignment.Center
+            ) {
+                val current = slideshowItems[slideshowIndex % slideshowItems.size]
+                AsyncImage(
+                    model = current.logoUrl,
+                    contentDescription = current.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(current.name, style = MaterialTheme.typography.headlineSmall, color = HerthaWhite, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Bildschirmschoner – OK oder Tippen zum Fortfahren", style = MaterialTheme.typography.bodyMedium, color = HerthaTextMuted)
+                }
+            }
+        }
 }

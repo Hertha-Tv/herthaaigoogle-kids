@@ -187,7 +187,8 @@ class IptvRepository(
                             providerId = providerId,
                             streamId = streamId,
                             name = obj.optString("name", "Sender $streamId"),
-                            groupTitle = group,
+                            groupTitle = StreamingWorlds.normalizeCategory(group),
+                            isAdultLocked = StreamingWorlds.isAdultContent(group, obj.optString("name")),
                             logoUrl = obj.optString("stream_icon"),
                             streamUrl = "$base/live/$user/$pass/$streamId.ts",
                             epgChannelId = obj.optString("epg_channel_id"),
@@ -212,7 +213,8 @@ class IptvRepository(
                             providerId = providerId,
                             streamId = streamId,
                             name = obj.optString("name", "Film $streamId"),
-                            groupTitle = vodCatMap[catId] ?: "Filme",
+                            groupTitle = StreamingWorlds.normalizeCategory(vodCatMap[catId] ?: "Filme"),
+                            isAdultLocked = StreamingWorlds.isAdultContent(vodCatMap[catId] ?: "Filme", obj.optString("name")),
                             logoUrl = obj.optString("stream_icon"),
                             streamUrl = "$base/movie/$user/$pass/$streamId.$ext",
                             contentType = ContentType.MOVIE,
@@ -239,7 +241,8 @@ class IptvRepository(
                             providerId = providerId,
                             streamId = seriesId,
                             name = "$seriesTitle S01E01",
-                            groupTitle = seriesCatMap[catId] ?: "Serien",
+                            groupTitle = StreamingWorlds.normalizeCategory(seriesCatMap[catId] ?: "Serien"),
+                            isAdultLocked = StreamingWorlds.isAdultContent(seriesCatMap[catId] ?: "Serien", seriesTitle),
                             logoUrl = obj.optString("cover"),
                             streamUrl = "$base/series/$user/$pass/$seriesId.mp4",
                             contentType = ContentType.SERIES,
@@ -318,7 +321,8 @@ class IptvRepository(
                             providerId = providerId,
                             streamId = obj.optString("id"),
                             name = obj.optString("name", "Stalker TV"),
-                            groupTitle = obj.optString("tv_genre_id", "Stalker TV"),
+                            groupTitle = StreamingWorlds.normalizeCategory(obj.optString("tv_genre_id", "Stalker TV")),
+                            isAdultLocked = StreamingWorlds.isAdultContent(obj.optString("tv_genre_id", "Stalker TV"), obj.optString("name", "Stalker TV")),
                             logoUrl = obj.optString("logo"),
                             streamUrl = cmd,
                             contentType = ContentType.LIVE
@@ -347,6 +351,7 @@ class IptvRepository(
                 val programs = IptvParser.parseXmlTvStream(stream)
                 if (programs.isNotEmpty()) {
                     dao.deleteOldEpg(System.currentTimeMillis() - 86_400_000L)
+                    dao.deleteFutureEpg(System.currentTimeMillis() + 2 * 86_400_000L)
                     dao.insertEpgPrograms(programs)
                 }
                 programs.size

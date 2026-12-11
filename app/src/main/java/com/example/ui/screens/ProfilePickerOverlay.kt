@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
@@ -50,7 +51,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.local.UserProfileEntity
 import com.example.ui.components.TvActionButton
+import com.example.ui.components.TvFilterChip
 import com.example.ui.components.TvFocusCard
+import com.example.ui.components.TvKeyboardDialog
+import com.example.ui.components.TvPinPad
 import com.example.ui.theme.HerthaAbyss
 import com.example.ui.theme.HerthaNavy
 import com.example.ui.theme.HerthaRoyalBlue
@@ -73,14 +77,16 @@ import com.example.ui.components.ProfileAvatars
 fun ProfilePickerOverlay(
     profiles: List<UserProfileEntity>,
     onSelectProfile: (UserProfileEntity) -> Unit,
-    onCreateProfile: (name: String, pin: String, useTextureView: Boolean, avatarKey: String) -> Unit,
+    onCreateProfile: (name: String, pin: String, useTextureView: Boolean, avatarKey: String, defaultLanguage: String) -> Unit,
     onDeleteProfile: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     var showCreateForm by remember(profiles.isEmpty()) { mutableStateOf(profiles.isEmpty()) }
     var newName by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
+    var newDefaultLanguage by remember { mutableStateOf("Alle") }
     var newTextureView by remember { mutableStateOf(true) }
+    var showNameKeyboard by remember { mutableStateOf(false) }
     var selectedAvatarKey by remember { mutableStateOf("bear") }
 
     var pinChallengeProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
@@ -160,17 +166,26 @@ fun ProfilePickerOverlay(
                                 color = HerthaWhite
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedTextField(
+                            Text(
+                                text = "Profil-PIN mit der Fernbedienung eingeben",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = HerthaSkyAccent
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            TvPinPad(
                                 value = pinInput,
                                 onValueChange = {
                                     pinInput = it.filter(Char::isDigit).take(6)
                                     pinError = false
                                 },
-                                label = { Text("Profil-PIN eingeben") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                onConfirm = {
+                                    if (pinInput == target.pinCode) {
+                                        pinChallengeProfile = null
+                                        onSelectProfile(target)
+                                    } else {
+                                        pinError = true
+                                    }
+                                }
                             )
                             if (pinError) {
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -222,22 +237,55 @@ fun ProfilePickerOverlay(
                                 color = HerthaWhite
                             )
                             Spacer(modifier = Modifier.height(14.dp))
-                            OutlinedTextField(
-                                value = newName,
-                                onValueChange = { newName = it },
-                                label = { Text("Profilname (z.B. Wohnzimmer, Gast)") },
-                                singleLine = true,
+                            Text(
+                                text = "Profilname",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = HerthaSkyAccent
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TvActionButton(
+                                label = newName.ifBlank { "Profilname eingeben (z.B. Wohnzimmer, Gast)" },
+                                icon = Icons.Default.Edit,
+                                selected = newName.isNotBlank(),
+                                onClick = { showNameKeyboard = true },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (showNameKeyboard) {
+                                TvKeyboardDialog(
+                                    initialValue = newName,
+                                    label = "Profilname",
+                                    maxLength = 24,
+                                    onDone = { newName = it; showNameKeyboard = false },
+                                    onCancel = { showNameKeyboard = false }
+                                )
+                            }
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
+                            Text(
+                                text = "Optionaler PIN-Schutz",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = HerthaSkyAccent
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TvPinPad(
                                 value = newPin,
                                 onValueChange = { newPin = it.filter(Char::isDigit).take(6) },
-                                label = { Text("Optionaler PIN-Schutz") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                keySize = 52.dp
                             )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Standard-Sprache:",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = HerthaSkyAccent
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TvFilterChip(label = "🌍 Alle", selected = newDefaultLanguage == "Alle", onClick = { newDefaultLanguage = "Alle" })
+                                TvFilterChip(label = "🇩🇪 Deutsch", selected = newDefaultLanguage == "Deutsch", onClick = { newDefaultLanguage = "Deutsch" })
+                                TvFilterChip(label = "🇵🇱 Polnisch", selected = newDefaultLanguage == "Polnisch", onClick = { newDefaultLanguage = "Polnisch" })
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
                                 text = "Lustiges Profilbild wählen:",
@@ -305,9 +353,10 @@ fun ProfilePickerOverlay(
                                     selected = true,
                                     onClick = {
                                         if (newName.isNotBlank()) {
-                                            onCreateProfile(newName, newPin, newTextureView, selectedAvatarKey)
+                                            onCreateProfile(newName, newPin, newTextureView, selectedAvatarKey, newDefaultLanguage)
                                             newName = ""
                                             newPin = ""
+                                            newDefaultLanguage = "Alle"
                                             showCreateForm = false
                                         }
                                     }

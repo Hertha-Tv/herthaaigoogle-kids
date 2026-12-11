@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -86,6 +87,7 @@ import com.example.ui.navigation.HerthaRoute
 import com.example.ui.screens.HerthaMatchcenterScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
+import com.example.ui.screens.GlobalSearchScreen
 import com.example.ui.screens.MediaLibraryScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ProfilePickerOverlay
@@ -115,6 +117,8 @@ import com.example.ui.theme.HerthaWhite
 import com.example.ui.theme.HomeTvTheme
 import com.example.ui.viewmodel.HerthaOneViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 private data class NavTab(
     val label: String,
@@ -180,6 +184,7 @@ class MainActivity : ComponentActivity() {
 fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
     val context = LocalContext.current
     val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
 
@@ -208,6 +213,13 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
     val youTubeQuery by viewModel.youTubeQuery.collectAsStateWithLifecycle()
     val youTubeCategory by viewModel.youTubeCategory.collectAsStateWithLifecycle()
     val youTubeVideos by viewModel.youTubeVideos.collectAsStateWithLifecycle()
+    val offlineDownloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val hiddenCategories by viewModel.hiddenCategories.collectAsStateWithLifecycle()
+    val categoryRenames by viewModel.categoryRenames.collectAsStateWithLifecycle()
+    val allCategories by viewModel.allCategories.collectAsStateWithLifecycle()
+    val localSetupUrl by viewModel.localSetupUrl.collectAsStateWithLifecycle()
+    val seriesRecordTitles by viewModel.seriesRecordTitles.collectAsStateWithLifecycle()
     val isLoadingYouTube by viewModel.isLoadingYouTube.collectAsStateWithLifecycle()
     val releaseInfo by viewModel.releaseInfo.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
@@ -239,6 +251,7 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
             // Simplified kids edition: start, live TV, movies and series only.
             listOf(
                 NavTab("Home", Icons.Default.Home, HerthaRoute.Home, "nav_home"),
+                NavTab("Suche", Icons.Default.Search, HerthaRoute.Search, "nav_search"),
                 NavTab("Live-TV", Icons.Default.LiveTv, HerthaRoute.LiveTv, "nav_live_tv"),
                 NavTab("Filme", Icons.Default.Movie, HerthaRoute.Movies, "nav_movies"),
                 NavTab("Serien", Icons.Default.Tv, HerthaRoute.Series, "nav_series")
@@ -481,7 +494,9 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 onPlayChannel = playChannel,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onStartRecording = { ch -> viewModel.startRecording(ch) },
-                                onAddToMultiview = viewModel::addToMultiview
+                                onAddToMultiview = viewModel::addToMultiview,
+                                onScheduleReminder = viewModel::scheduleProgramReminder,
+                                onScheduleRecording = viewModel::scheduleTimedRecording
                             )
                         }
 
@@ -502,6 +517,24 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 favorites = favorites,
                                 mediaMode = "MOVIES",
                                 onPlayItem = playChannel,
+                                defaultLanguage = activeProfile?.defaultLanguage ?: "Alle",
+                                seriesRecordTitles = seriesRecordTitles,
+                                onToggleSeriesRecording = viewModel::toggleSeriesRecording,
+                                hiddenCategories = hiddenCategories,
+                                categoryRenames = categoryRenames,
+                                offlineDownloads = offlineDownloads,
+                                downloadProgress = downloadProgress,
+                                onDownloadOffline = viewModel::downloadForOffline,
+                                onDeleteOffline = viewModel::deleteOfflineDownload,
+                                onPlayTrailer = { item ->
+                                    scope.launch {
+                                        val video = viewModel.findTrailer(item)
+                                        if (video != null) {
+                                            viewModel.recordYouTubeWatch(video)
+                                            navController.navigate(HerthaRoute.YouTubePlayer(video.videoId, video.title, video.channelName))
+                                        }
+                                    }
+                                },
                                 onOpenSettings = openSettings
                             )
                         }
@@ -513,6 +546,24 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 favorites = favorites,
                                 mediaMode = "SERIES",
                                 onPlayItem = playChannel,
+                                defaultLanguage = activeProfile?.defaultLanguage ?: "Alle",
+                                seriesRecordTitles = seriesRecordTitles,
+                                onToggleSeriesRecording = viewModel::toggleSeriesRecording,
+                                hiddenCategories = hiddenCategories,
+                                categoryRenames = categoryRenames,
+                                offlineDownloads = offlineDownloads,
+                                downloadProgress = downloadProgress,
+                                onDownloadOffline = viewModel::downloadForOffline,
+                                onDeleteOffline = viewModel::deleteOfflineDownload,
+                                onPlayTrailer = { item ->
+                                    scope.launch {
+                                        val video = viewModel.findTrailer(item)
+                                        if (video != null) {
+                                            viewModel.recordYouTubeWatch(video)
+                                            navController.navigate(HerthaRoute.YouTubePlayer(video.videoId, video.title, video.channelName))
+                                        }
+                                    }
+                                },
                                 onOpenSettings = openSettings
                             )
                         }
@@ -524,6 +575,24 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 favorites = favorites,
                                 mediaMode = "ALL",
                                 onPlayItem = playChannel,
+                                defaultLanguage = activeProfile?.defaultLanguage ?: "Alle",
+                                seriesRecordTitles = seriesRecordTitles,
+                                onToggleSeriesRecording = viewModel::toggleSeriesRecording,
+                                hiddenCategories = hiddenCategories,
+                                categoryRenames = categoryRenames,
+                                offlineDownloads = offlineDownloads,
+                                downloadProgress = downloadProgress,
+                                onDownloadOffline = viewModel::downloadForOffline,
+                                onDeleteOffline = viewModel::deleteOfflineDownload,
+                                onPlayTrailer = { item ->
+                                    scope.launch {
+                                        val video = viewModel.findTrailer(item)
+                                        if (video != null) {
+                                            viewModel.recordYouTubeWatch(video)
+                                            navController.navigate(HerthaRoute.YouTubePlayer(video.videoId, video.title, video.channelName))
+                                        }
+                                    }
+                                },
                                 onOpenSettings = openSettings
                             )
                         }
@@ -533,6 +602,7 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 liveChannels = liveChannels,
                                 multiviewChannels = multiviewChannels,
                                 recordings = recordings,
+                                offlineDownloads = offlineDownloads,
                                 useTextureView = settings.useTextureView,
                                 onEnsureMultiviewSeeded = viewModel::ensureMultiviewSeeded,
                                 onSetMultiviewSlot = viewModel::setMultiviewSlot,
@@ -549,7 +619,17 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                         )
                                     )
                                 },
-                                onDeleteRecording = viewModel::deleteRecording
+                                onDeleteRecording = viewModel::deleteRecording,
+                                onDeleteOffline = viewModel::deleteOfflineDownload,
+                                onPlayOffline = { dl ->
+                                    navController.navigate(
+                                        HerthaRoute.Player(
+                                            channelId = -1L,
+                                            directUrl = "file://${dl.file.absolutePath}",
+                                            title = dl.name
+                                        )
+                                    )
+                                }
                             )
                         }
 
@@ -581,8 +661,30 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 onSaveProfileSettings = viewModel::saveProfileSettings,
                                 onSelectProfileAvatar = viewModel::updateActiveProfileAvatar,
                                 onSaveAutoStartOnBoot = viewModel::saveAutoStartOnBoot,
+                                onSaveAutoRefreshPlaylists = viewModel::saveAutoRefreshPlaylists,
+                                onSavePlayerEngine = viewModel::savePlayerEngine,
+                                onSaveReduceAnimations = viewModel::saveReduceAnimations,
+                                setupUrl = localSetupUrl,
+                                onExportBackup = viewModel::exportBackup,
+                                onImportBackup = viewModel::importBackup,
+                                allCategories = allCategories,
+                                hiddenCategories = hiddenCategories,
+                                categoryRenames = categoryRenames,
+                                onToggleCategoryHidden = viewModel::setCategoryHidden,
+                                onRenameCategory = viewModel::renameCategory,
                                 onOpenProfilePicker = viewModel::openProfilePicker,
                                 onOpenSetupWizard = viewModel::openSetupWizard
+                            )
+                        }
+
+                        composable<HerthaRoute.Search> {
+                            GlobalSearchScreen(
+                                liveChannels = liveChannels,
+                                movies = movies,
+                                seriesEpisodes = seriesEpisodes,
+                                favorites = favorites,
+                                defaultLanguage = activeProfile?.defaultLanguage ?: "Alle",
+                                onPlayItem = playChannel
                             )
                         }
 
@@ -602,6 +704,7 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                                 directTitle = args.title,
                                 allLiveChannels = liveChannels,
                                 recordings = recordings,
+                                offlineDownloads = offlineDownloads,
                                 settings = settings,
                                 onProgressSaved = viewModel::markChannelWatched,
                                 onStartRecording = { ch -> viewModel.startRecording(ch) },
@@ -642,7 +745,9 @@ fun HerthaOneApp(viewModel: HerthaOneViewModel = viewModel()) {
                 profiles = profiles,
                 providers = providers,
                 adGuardStatus = adGuardStatus,
-                onCreateProfile = viewModel::createProfile,
+                onCreateProfile = { name, pin, tex, avatar ->
+                    viewModel.createProfile(name, pin, tex, avatar, "Alle")
+                },
                 onImportM3uUrl = viewModel::importM3uUrl,
                 onImportM3uFile = viewModel::importM3uFile,
                 onImportXtream = viewModel::importXtream,

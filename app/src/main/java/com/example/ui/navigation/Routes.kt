@@ -29,6 +29,9 @@ sealed interface HerthaRoute {
     data object Settings : HerthaRoute
 
     @Serializable
+    data object Search : HerthaRoute
+
+    @Serializable
     data class Player(
         val channelId: Long = -1L,
         val directUrl: String = "",

@@ -18,6 +18,13 @@ data class YouTubeVideoItem(
     val category: String
 )
 
+data class YouTubeHistoryItem(
+    val videoId: String,
+    val title: String,
+    val channelName: String,
+    val thumbnailUrl: String
+)
+
 class YouTubeRepository {
     private val client = HttpClientProvider.client
 

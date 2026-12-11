@@ -68,6 +68,7 @@ import com.example.R
 import com.example.data.local.ChannelEntity
 import com.example.data.local.RecordingEntity
 import com.example.data.local.RecordingStatus
+import com.example.data.network.OfflineDownload
 import com.example.data.network.StreamingWorlds
 import com.example.ui.components.FlexibleSplitBar
 import com.example.ui.components.SectionTitleRow
@@ -103,7 +104,10 @@ fun RecordingsMultiviewScreen(
     onStartRecording: (ChannelEntity) -> Unit,
     onStopRecording: (Long) -> Unit,
     onPlayRecordingFile: (url: String, title: String) -> Unit,
-    onDeleteRecording: (RecordingEntity) -> Unit
+    onDeleteRecording: (RecordingEntity) -> Unit,
+    offlineDownloads: List<OfflineDownload> = emptyList(),
+    onDeleteOffline: (Long) -> Unit = {},
+    onPlayOffline: (OfflineDownload) -> Unit = {}
 ) {
     var mode by remember { mutableStateOf("Multiview") }
     var activeSlotIndex by remember { mutableIntStateOf(0) }
@@ -322,7 +326,57 @@ fun RecordingsMultiviewScreen(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (recordings.isEmpty()) {
+                if (offlineDownloads.isNotEmpty()) {
+                    item(key = "hdr_downloads") {
+                        Text(
+                            text = "Downloads (offline)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = HerthaWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(offlineDownloads, key = { "dl_${it.channelId}" }) { dl ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = HerthaSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FlexibleSplitBar(
+                                minSplitWidth = 520.dp,
+                                modifier = Modifier.padding(14.dp),
+                                startContent = {
+                                    Column {
+                                        Text(text = dl.name, style = MaterialTheme.typography.titleMedium, color = HerthaWhite)
+                                        Text(
+                                            text = "${"%.1f".format(dl.sizeBytes / 1024f / 1024f)} MB",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = HerthaTextMuted
+                                        )
+                                    }
+                                },
+                                endContent = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TvActionButton(
+                                            label = "Abspielen",
+                                            icon = Icons.Default.PlayArrow,
+                                            compact = true,
+                                            selected = true,
+                                            onClick = { onPlayOffline(dl) }
+                                        )
+                                        TvActionButton(
+                                            label = "Löschen",
+                                            icon = Icons.Default.Delete,
+                                            compact = true,
+                                            onClick = { onDeleteOffline(dl.channelId) }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (recordings.isEmpty() && offlineDownloads.isEmpty()) {
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),

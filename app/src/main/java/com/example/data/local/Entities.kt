@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class ProviderType {
@@ -30,6 +31,7 @@ data class UserProfileEntity(
     val avatarColorHex: Long = 0xFF005CA9,
     val avatarKey: String = "bear",
     val pinCode: String = "",
+    val defaultLanguage: String = "Alle",
     val isActive: Boolean = false,
     val useTextureView: Boolean = true,
     val autoLaunchAdGuard: Boolean = false,
@@ -53,7 +55,15 @@ data class IptvProviderEntity(
     val isEnabled: Boolean = true
 )
 
-@Entity(tableName = "channels")
+@Entity(
+    tableName = "channels",
+    indices = [
+        Index(value = ["contentType", "isFavorite"]),
+        Index(value = ["contentType", "addedAtMillis"]),
+        Index(value = ["providerId"]),
+        Index(value = ["lastWatchedMillis"])
+    ]
+)
 data class ChannelEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val providerId: Long,
@@ -102,4 +112,19 @@ data class RecordingEntity(
     val startTimeMillis: Long,
     val endTimeMillis: Long,
     val fileSizeBytes: Long = 0L
+)
+
+@Entity(tableName = "profile_favorites", primaryKeys = ["profileId", "channelId"])
+data class ProfileFavoriteEntity(
+    val profileId: Long,
+    val channelId: Long
+)
+
+@Entity(tableName = "profile_watch_progress", primaryKeys = ["profileId", "channelId"])
+data class ProfileWatchProgressEntity(
+    val profileId: Long,
+    val channelId: Long,
+    val resumePositionMs: Long = 0,
+    val durationMs: Long = 0,
+    val lastWatchedMillis: Long = 0
 )

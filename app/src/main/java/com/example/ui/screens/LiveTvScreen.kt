@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -41,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -53,8 +55,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +101,143 @@ import java.util.Locale
  * - Right Pane: Dedicated EPG Guide for the currently focused channel, showing live show banner with full description,
  *   quick action buttons (Play fullscreen, Favorite, Record, Multiview), and the chronological day schedule.
  */
+/** Timeline guide: one row per channel with its upcoming programmes. */
+@Composable
+private fun ProgrammeGuideList(
+    channels: List<ChannelEntity>,
+    upcomingEpg: List<EpgProgramEntity>,
+    nowMillis: Long,
+    timeFormat: SimpleDateFormat,
+    modifier: Modifier = Modifier,
+    onPlayChannel: (ChannelEntity) -> Unit,
+    onScheduleReminder: (ChannelEntity, EpgProgramEntity) -> Unit,
+    onScheduleRecording: (ChannelEntity, EpgProgramEntity) -> Unit
+) {
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 16.dp)
+    ) {
+        items(channels.take(60), key = { "guide_${it.id}" }) { channel ->
+            val programs = remember(upcomingEpg, channel) {
+                upcomingEpg.filter { matchesEpg(it, channel) }.sortedBy { it.startTimeMillis }.take(6)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TvFocusCard(onClick = { onPlayChannel(channel) }, modifier = Modifier.width(210.dp)) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (channel.logoUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = channel.logoUrl,
+                                contentDescription = channel.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        } else {
+                            Icon(Icons.Default.LiveTv, contentDescription = channel.name, tint = HerthaSkyAccent, modifier = Modifier.size(30.dp))
+                        }
+                        Column {
+                            Text(channel.name, style = MaterialTheme.typography.titleSmall, color = HerthaWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(StreamingWorlds.normalizeCategory(channel.groupTitle), style = MaterialTheme.typography.labelSmall, color = HerthaTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (programs.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Kein EPG verfügbar",
+                                color = HerthaTextMuted,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 14.dp)
+                            )
+                        }
+                    }
+                    items(programs, key = { "guidepg_${channel.id}_${it.startTimeMillis}" }) { prog ->
+                        val isCurrent = nowMillis in prog.startTimeMillis until prog.endTimeMillis
+                        val isFuture = prog.startTimeMillis > nowMillis
+                        TvFocusCard(onClick = { onPlayChannel(channel) }, modifier = Modifier.width(230.dp)) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "${timeFormat.format(Date(prog.startTimeMillis))} – ${timeFormat.format(Date(prog.endTimeMillis))}" + if (isCurrent) " · LÄUFT" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isCurrent) LiveRed else HerthaSkyAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(prog.title, style = MaterialTheme.typography.titleSmall, color = HerthaWhite, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (isFuture) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TvActionButton(label = "Erinnern", compact = true, onClick = { onScheduleReminder(channel, prog) })
+                                        TvActionButton(label = "Aufnehmen", compact = true, onClick = { onScheduleRecording(channel, prog) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Muted live preview of the focused channel (debounced, released on dispose). */
+@Composable
+private fun LivePreviewPane(channel: ChannelEntity) {
+    val context = LocalContext.current
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply { volume = 0f }
+    }
+    DisposableEffect(Unit) {
+        onDispose { player.release() }
+    }
+    var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(channel.streamUrl) {
+        delay(600L)
+        if (lastLoadedUrl != channel.streamUrl && channel.streamUrl.isNotBlank()) {
+            lastLoadedUrl = channel.streamUrl
+            player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+            player.prepare()
+            player.playWhenReady = true
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(210.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black)
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        Surface(
+            color = HerthaAbyss.copy(alpha = 0.85f),
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+        ) {
+            Text(
+                text = "VORSCHAU · ohne Ton",
+                style = MaterialTheme.typography.labelSmall,
+                color = HerthaWhite,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveTvScreen(
@@ -102,7 +248,9 @@ fun LiveTvScreen(
     onPlayChannel: (ChannelEntity) -> Unit,
     onToggleFavorite: (ChannelEntity) -> Unit,
     onStartRecording: (ChannelEntity) -> Unit,
-    onAddToMultiview: (ChannelEntity) -> Unit
+    onAddToMultiview: (ChannelEntity) -> Unit,
+    onScheduleReminder: (ChannelEntity, EpgProgramEntity) -> Unit = { _, _ -> },
+    onScheduleRecording: (ChannelEntity, EpgProgramEntity) -> Unit = { _, _ -> }
 ) {
     var showOnlyFavorites by remember(channels) { mutableStateOf(channels.any { it.isFavorite }) }
     var selectedCategory by remember { mutableStateOf("Alle") }
@@ -122,6 +270,7 @@ fun LiveTvScreen(
     val totalFavoritesCount = remember(sortedBase) { sortedBase.count { it.isFavorite } }
     val totalAllCount = remember(sortedBase) { sortedBase.size }
     var selectedChannel by remember(sortedBase) { mutableStateOf(sortedBase.firstOrNull()) }
+    var guideMode by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -144,7 +293,7 @@ fun LiveTvScreen(
                 "Alle" -> true
                 "Deutsch" -> lang == ChannelLanguage.GERMAN
                 "Polnisch" -> lang == ChannelLanguage.POLISH
-                else -> ch.groupTitle.equals(selectedCategory, ignoreCase = true)
+                else -> StreamingWorlds.normalizeCategory(ch.groupTitle).equals(selectedCategory, ignoreCase = true)
             }
             val matchesSearch = searchQuery.isBlank() ||
                 ch.name.contains(searchQuery, ignoreCase = true) ||
@@ -214,6 +363,18 @@ fun LiveTvScreen(
                 },
                 testTag = "livetv_tab_all_channels"
             )
+            TvFilterChip(
+                label = "🗓 Programmguide",
+                selected = guideMode,
+                onClick = { guideMode = true },
+                testTag = "livetv_guide_on"
+            )
+            TvFilterChip(
+                label = "Senderliste",
+                selected = !guideMode,
+                onClick = { guideMode = false },
+                testTag = "livetv_guide_off"
+            )
         }
 
         OutlinedTextField(
@@ -253,6 +414,17 @@ fun LiveTvScreen(
                     Text("Keine Sender für diese Auswahl gefunden", color = HerthaTextMuted)
                 }
             }
+        } else if (guideMode) {
+            ProgrammeGuideList(
+                channels = filtered,
+                upcomingEpg = upcomingEpg,
+                nowMillis = nowMillis,
+                timeFormat = timeFormat,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                onPlayChannel = onPlayChannel,
+                onScheduleReminder = onScheduleReminder,
+                onScheduleRecording = onScheduleRecording
+            )
         } else if (isWideScreen) {
             // OwlTV 2-Pane Layout (Channel List on Left, EPG Schedule & Live Details on Right)
             Row(
@@ -479,6 +651,11 @@ fun LiveTvScreen(
                                 }
                             }
 
+                            // Live-Vorschau des fokussierten Senders (stumm)
+                            item {
+                                LivePreviewPane(channel = activeChannel)
+                            }
+
                             // Action buttons
                             item {
                                 FlowRow(
@@ -505,6 +682,22 @@ fun LiveTvScreen(
                                         accentColor = LiveRed.copy(alpha = 0.25f),
                                         onClick = { onStartRecording(activeChannel) }
                                     )
+                                    val nextShow = channelSchedule.firstOrNull { it.startTimeMillis > nowMillis }
+                                    if (nextShow != null) {
+                                        TvActionButton(
+                                            label = "Erinnern",
+                                            icon = Icons.Default.Notifications,
+                                            compact = true,
+                                            onClick = { onScheduleReminder(activeChannel, nextShow) }
+                                        )
+                                        TvActionButton(
+                                            label = "Sendung aufnehmen",
+                                            icon = Icons.Default.FiberManualRecord,
+                                            accentColor = LiveRed.copy(alpha = 0.25f),
+                                            compact = true,
+                                            onClick = { onScheduleRecording(activeChannel, nextShow) }
+                                        )
+                                    }
                                     TvActionButton(
                                         label = "Zu Multiview",
                                         icon = Icons.Default.GridView,
