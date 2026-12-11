@@ -1,0 +1,6 @@
+{
+  "name": "HomeTV",
+  "description": "Moderne IPTV-, Mediathek-, YouTube-, Multiview-, Live-DVR- und Hertha-BSC-Matchcenter-Plattform für Amazon Fire TV Stick und Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
